@@ -1,22 +1,58 @@
 'use client';
 
 import Link from 'next/link';
-import { useSyncExternalStore } from 'react';
 import { products } from '@/lib/products';
-
-const defaultCart = JSON.stringify({ slug: products[0].slug, size: 'M', quantity: 1 });
+import { setLineQuantity, useCart, useHydrated } from '@/lib/cart';
+import { formatPrice, store } from '@/lib/store';
+import SimpleHeader from '@/components/SimpleHeader';
 
 export default function CartPage() {
-  const cartSnapshot = useSyncExternalStore(
-    (onStoreChange) => { window.addEventListener('storage', onStoreChange); return () => window.removeEventListener('storage', onStoreChange); },
-    () => window.localStorage.getItem('rd-cart') ?? defaultCart,
-    () => defaultCart,
-  );
-  const cart = JSON.parse(cartSnapshot) as { slug: string; size: string; quantity: number };
-  const item = products.find((product) => product.slug === cart.slug) ?? products[0];
-  const total = item.price * cart.quantity;
+  const hydrated = useHydrated();
+  const lines = useCart().flatMap((line) => {
+    const product = products.find((item) => item.slug === line.slug);
+    return product ? [{ ...line, product }] : []; // drop items that are no longer sold
+  });
+  const subtotal = lines.reduce((sum, line) => sum + line.product.price * line.quantity, 0);
+  const toFreeShipping = store.freeShippingThreshold - subtotal;
+
   return <main className="product-page cart-page">
-    <header className="site-header product-header"><Link href="/" className="back-link">← Continue shopping</Link><Link href="/" className="logo">RD</Link><span>Bag ({cart.quantity})</span></header>
-    <section className="cart-content"><p className="eyebrow">Your selection</p><h1>Your bag</h1><div className="cart-line"><img src={item.image} alt={item.name} /><div><h2>{item.name}</h2><p>Black / {cart.size}</p><span>${item.price}</span></div><span>Qty {cart.quantity}</span><strong>${total}</strong></div><div className="cart-total"><span>Subtotal</span><strong>${total}</strong></div><button className="add-button">Checkout securely</button><p className="cart-note">Taxes and shipping calculated at checkout. Free shipping over $99.</p></section>
+    <SimpleHeader backLabel="← Continue shopping" />
+    <section className="cart-content">
+      <p className="eyebrow">Your selection</p>
+      <h1>Your bag</h1>
+      {!hydrated ? null : lines.length === 0 ? (
+        <div className="empty-bag">
+          <p>Your bag is empty.</p>
+          <Link className="text-link" href="/#featured">Shop {store.currentDrop} <span>↗</span></Link>
+        </div>
+      ) : <>
+        {lines.map((line) => (
+          <div className="cart-line" key={`${line.slug}-${line.size}`}>
+            <Link href={`/products/${line.slug}`}><img src={line.product.image} alt={line.product.name} /></Link>
+            <div>
+              <h2><Link href={`/products/${line.slug}`}>{line.product.name}</Link></h2>
+              <p>Size {line.size} · {formatPrice(line.product.price)}</p>
+              <button className="remove" onClick={() => setLineQuantity(line.slug, line.size, 0)}>Remove</button>
+            </div>
+            <div className="cart-line-actions">
+              <div className="quantity">
+                <button aria-label={`Decrease quantity of ${line.product.name}`} onClick={() => setLineQuantity(line.slug, line.size, line.quantity - 1)}>−</button>
+                <span aria-live="polite">{line.quantity}</span>
+                <button aria-label={`Increase quantity of ${line.product.name}`} onClick={() => setLineQuantity(line.slug, line.size, line.quantity + 1)}>+</button>
+              </div>
+              <strong>{formatPrice(line.product.price * line.quantity)}</strong>
+            </div>
+          </div>
+        ))}
+        <div className="cart-total"><span>Subtotal</span><strong>{formatPrice(subtotal)}</strong></div>
+        <p className="shipping-progress">
+          {toFreeShipping > 0 ? `Add ${formatPrice(toFreeShipping)} more for free shipping` : 'Free shipping unlocked'}
+        </p>
+        <button className="add-button">Checkout securely</button>
+        <p className="cart-note">
+          Taxes and shipping calculated at checkout. {store.returnWindowDays}-day returns. <Link href="/help">Help</Link>
+        </p>
+      </>}
+    </section>
   </main>;
 }
